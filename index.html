@@ -136,7 +136,7 @@
       <span class="sep"></span>
       <button class="ctl accent" id="pickBtnBottom">打开本地文件</button>
     </div>
-    <p class="hint">拖拽平移 · 滚轮缩放</p>
+    <p class="hint">拖拽平移 · 滚轮 / 双指缩放</p>
   </footer>
 
 <script src="spine-webgl.js"></script>
@@ -379,25 +379,81 @@
     markActive(name);
   }
 
-  // —— 交互:拖拽平移 / 滚轮缩放 ——
+  // —— 交互:拖拽平移 / 滚轮缩放 / 手机端双指缩放与平移 ——
   function setupInput() {
-    var dragging = false, lastX = 0, lastY = 0;
+    var pointers = new Map();
+    var lastPinchDist = 0, lastMidX = 0, lastMidY = 0;
+
+    function getPinchState() {
+      var pts = Array.from(pointers.values());
+      var dx = pts[1].x - pts[0].x;
+      var dy = pts[1].y - pts[0].y;
+      return {
+        dist: Math.hypot(dx, dy),
+        midX: (pts[0].x + pts[1].x) / 2,
+        midY: (pts[0].y + pts[1].y) / 2
+      };
+    }
+
     canvas.addEventListener('pointerdown', function (e) {
-      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       canvas.classList.add('dragging');
-      canvas.setPointerCapture(e.pointerId);
+      try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+      if (pointers.size === 2) {
+        var s = getPinchState();
+        lastPinchDist = s.dist;
+        lastMidX = s.midX;
+        lastMidY = s.midY;
+      }
     });
+
     canvas.addEventListener('pointermove', function (e) {
-      if (!dragging) return;
-      var zoom = baseZoom * userZoom;
-      // 内容跟手:抓住画面往哪拖,画面就往哪走
-      panX -= (e.clientX - lastX) * zoom;
-      panY += (e.clientY - lastY) * zoom;
-      lastX = e.clientX; lastY = e.clientY;
+      if (!pointers.has(e.pointerId)) return;
+      var prev = pointers.get(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+      if (pointers.size === 1) {
+        var zoom = baseZoom * userZoom;
+        // 内容跟手:抓住画面往哪拖,画面就往哪走
+        panX -= (e.clientX - prev.x) * zoom;
+        panY += (e.clientY - prev.y) * zoom;
+      } else if (pointers.size >= 2) {
+        var s = getPinchState();
+        if (lastPinchDist > 0 && s.dist > 0) {
+          var rect = canvas.getBoundingClientRect();
+          var cx = rect.left + rect.width / 2;
+          var cy = rect.top + rect.height / 2;
+          var dpr = window.devicePixelRatio || 1;
+          var oldZoom = baseZoom * userZoom;
+          userZoom *= lastPinchDist / s.dist;
+          userZoom = Math.min(Math.max(userZoom, 0.15), 12);
+          var newZoom = baseZoom * userZoom;
+          // 以双指中点为锚点进行缩放并同步平移
+          panX += (lastMidX - cx) * dpr * oldZoom - (s.midX - cx) * dpr * newZoom;
+          panY += -(lastMidY - cy) * dpr * oldZoom + (s.midY - cy) * dpr * newZoom;
+        }
+        lastPinchDist = s.dist;
+        lastMidX = s.midX;
+        lastMidY = s.midY;
+      }
     });
-    function endDrag() { dragging = false; canvas.classList.remove('dragging'); }
+
+    function endDrag(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) {
+        lastPinchDist = 0;
+      } else if (pointers.size === 2) {
+        var s = getPinchState();
+        lastPinchDist = s.dist;
+        lastMidX = s.midX;
+        lastMidY = s.midY;
+      }
+      if (pointers.size === 0) canvas.classList.remove('dragging');
+    }
     canvas.addEventListener('pointerup', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('lostpointercapture', endDrag);
+
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
       userZoom *= e.deltaY > 0 ? 1.12 : 1 / 1.12;
