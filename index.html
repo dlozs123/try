@@ -1,0 +1,508 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Spine Viewer</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; }
+  body {
+    font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    background: radial-gradient(1200px 800px at 50% 30%, #1d2a4a 0%, #101728 45%, #090d18 100%);
+    color: #dfe6f5;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #stage { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+  #stage.dragging { cursor: grabbing; }
+
+  header {
+    position: fixed; top: 22px; left: 28px; z-index: 5; pointer-events: none;
+    display: flex; align-items: baseline; gap: 12px;
+  }
+  header h1 { font-size: 22px; font-weight: 700; letter-spacing: 6px; color: #eef2ff; text-shadow: 0 0 24px rgba(90,140,255,.45); }
+  header .tag {
+    font-size: 11px; letter-spacing: 1px; padding: 3px 9px; border-radius: 99px;
+    border: 1px solid rgba(130,165,255,.35); color: #9db4e8; background: rgba(30,45,80,.35);
+  }
+  header .sub { font-size: 12px; color: #6f80a8; letter-spacing: 2px; }
+
+  #loader {
+    position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 18px;
+    background: radial-gradient(900px 600px at 50% 40%, #16223e 0%, #0a0f1d 70%);
+    transition: opacity .5s ease;
+  }
+  #loader.hide { opacity: 0; pointer-events: none; }
+  #loader .spin {
+    width: 46px; height: 46px; border-radius: 50%;
+    border: 3px solid rgba(120,160,255,.18); border-top-color: #6f9bff;
+    animation: spin 0.9s linear infinite;
+  }
+  #loader.hide .spin { animation: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loader p { font-size: 13px; letter-spacing: 3px; color: #8fa3cf; max-width: 70vw; text-align: center; line-height: 1.8; }
+  #loader.error p { color: #ff8f8f; letter-spacing: 1px; }
+  #loader.error .spin { display: none; }
+
+  /* 本地文件选择 */
+  .pick-btn {
+    font-family: inherit; font-size: 13px; letter-spacing: 2px; color: #eaf0ff;
+    background: linear-gradient(135deg, rgba(90,140,255,.9), rgba(70,105,220,.9));
+    border: 1px solid rgba(160,190,255,.65); padding: 11px 22px; border-radius: 99px;
+    cursor: pointer; transition: all .18s ease; box-shadow: 0 8px 26px rgba(60,100,220,.35);
+  }
+  .pick-btn:hover { filter: brightness(1.12); transform: translateY(-1px); }
+  .pick-btn:active { transform: translateY(0); }
+  .pick-tip { font-size: 11px !important; letter-spacing: 1px !important; color: #66779e !important; }
+
+  footer { position: fixed; bottom: 20px; left: 0; right: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  footer.hidden { display: none; }
+  .bar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap; justify-content: center;
+    max-width: min(92vw, 900px); padding: 8px 12px; border-radius: 16px;
+    background: rgba(14,20,38,.72); border: 1px solid rgba(120,150,220,.18);
+    backdrop-filter: blur(14px); box-shadow: 0 10px 34px rgba(0,0,0,.45);
+  }
+  .group-label { font-size: 10px; letter-spacing: 2px; color: #66779e; margin: 0 4px 0 6px; }
+  .sep { width: 1px; height: 22px; background: rgba(130,155,220,.22); margin: 0 6px; }
+  button.anim {
+    font-family: inherit; font-size: 12px; letter-spacing: 1px; color: #b9c6e6;
+    background: rgba(58,78,128,.25); border: 1px solid rgba(120,150,220,.22);
+    padding: 7px 13px; border-radius: 99px; cursor: pointer; transition: all .18s ease;
+  }
+  button.anim:hover { background: rgba(90,120,200,.35); color: #fff; border-color: rgba(140,170,255,.45); }
+  button.anim.active {
+    background: linear-gradient(135deg, rgba(90,140,255,.85), rgba(70,105,220,.85));
+    color: #fff; border-color: rgba(160,190,255,.7); box-shadow: 0 0 16px rgba(90,140,255,.5);
+  }
+  .ctl {
+    font-family: inherit; font-size: 12px; color: #b9c6e6;
+    background: rgba(58,78,128,.25); border: 1px solid rgba(120,150,220,.22);
+    padding: 7px 12px; border-radius: 99px; cursor: pointer; transition: all .18s ease;
+  }
+  .ctl:hover { background: rgba(90,120,200,.35); color: #fff; }
+  .ctl.accent { color: #eaf0ff; background: rgba(90,140,255,.55); border-color: rgba(160,190,255,.6); }
+  .ctl.accent:hover { background: rgba(110,160,255,.75); }
+  .speed { display: flex; align-items: center; gap: 8px; padding: 0 4px; }
+  .speed span { font-size: 11px; color: #66779e; letter-spacing: 1px; }
+  .speed #speedVal { color: #9db4e8; width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 110px; accent-color: #6f9bff; cursor: pointer; }
+  .hint { font-size: 11px; letter-spacing: 2px; color: #55648a; pointer-events: none; }
+
+  #fps {
+    position: fixed; top: 22px; right: 26px; z-index: 5; font-size: 11px; letter-spacing: 1px;
+    color: #5b6b93; font-variant-numeric: tabular-nums; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+  <canvas id="stage"></canvas>
+
+  <header>
+    <h1>SPINE</h1>
+    <span class="tag">Spine 4.2.43</span>
+    <span class="sub" id="metaSub">等待加载…</span>
+  </header>
+
+  <div id="fps"></div>
+
+  <!-- 三个文件共用一个隐藏 input:骨架(.skel/.json) + 图集(.atlas) + 纹理(.png/.jpg/.webp) -->
+  <input type="file" id="filePicker" multiple accept=".skel,.json,.atlas,.txt,.png,.jpg,.jpeg,.webp" style="display:none">
+
+  <div id="loader">
+    <div class="spin"></div>
+    <p id="loaderMsg">正在加载骨架资源…</p>
+    <button id="pickBtnTop" class="pick-btn">选择本地文件（skel + atlas + png）</button>
+    <p class="pick-tip">一次同时选中骨架、图集、纹理三个文件即可播放</p>
+  </div>
+
+  <footer id="controls" class="hidden">
+    <div class="bar">
+      <span class="group-label">循环</span>
+      <span id="loopBtns" style="display:contents"></span>
+      <span class="sep"></span>
+      <span class="group-label">动作</span>
+      <span id="onceBtns" style="display:contents"></span>
+      <span class="sep"></span>
+      <button class="ctl" id="pauseBtn">暂停</button>
+      <div class="speed">
+        <span>速度</span>
+        <input type="range" id="speed" min="0.25" max="2" step="0.05" value="1">
+        <span id="speedVal">1×</span>
+      </div>
+      <button class="ctl" id="resetBtn">重置视角</button>
+      <span class="sep"></span>
+      <button class="ctl accent" id="pickBtnBottom">打开本地文件</button>
+    </div>
+    <p class="hint">拖拽平移 · 滚轮缩放</p>
+  </footer>
+
+<script src="spine-webgl.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var canvas = document.getElementById('stage');
+  var loaderEl = document.getElementById('loader');
+  var loaderMsgEl = document.getElementById('loaderMsg');
+  var controlsEl = document.getElementById('controls');
+  var fpsEl = document.getElementById('fps');
+  var metaSubEl = document.getElementById('metaSub');
+  var picker = document.getElementById('filePicker');
+
+  // 默认资源(通过 start.bat 本地服务器打开时自动加载)
+  var SKEL = 'remi2.skel', ATLAS = 'remi2.atlas', TEX = 'remi2.png';
+
+  // 动画分类:默认循环;die 类播完定格;其余单次播完回 idle
+  var idleName = 'idle_loop';
+  function animMode(name) {
+    if (/loop|idle|relaxed|combat|stand|walk|run/i.test(name)) return 'loop';
+    if (/die|dead|death/i.test(name)) return 'hold';
+    return 'once';
+  }
+
+  var skeleton = null, state = null, skeletonData = null;
+  var renderer = null, context = null;
+  var currentAtlas = null;           // 当前图集,换骨架时释放
+  var bound = false;                 // 输入/尺寸监听只装一次
+  var loopGen = 0;                   // 渲染循环世代:重启时作废旧循环
+  var bounds = null;                 // setup pose 包围盒(世界单位)
+  var baseZoom = 1, userZoom = 1;    // camera.zoom 单位 = 世界单位/像素
+  var panX = 0, panY = 0;
+  var paused = false, speed = 1;
+  var frames = 0, fpsTime = 0;
+
+  function fail(msg) {
+    loaderEl.classList.remove('hide');
+    loaderEl.classList.add('error');
+    loaderMsgEl.innerHTML = '加载失败:' + msg +
+      '<br><span style="font-size:12px;color:#8fa3cf">可直接点击下方按钮,手动选择 skel / atlas / png 三个文件播放。</span>';
+  }
+
+  function showLoading(msg) {
+    loaderEl.classList.remove('error');
+    loaderEl.classList.remove('hide');
+    loaderMsgEl.textContent = msg;
+  }
+
+  // —— 视图缩放 ——
+  function resizeCanvas() {
+    var dpr = window.devicePixelRatio || 1;
+    var w = Math.max(1, Math.round(canvas.clientWidth * dpr));
+    var h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+  }
+
+  function fitToScreen() {
+    // 让骨架(含动作幅度 buffer)高度约占屏幕 78%
+    var worldH = Math.max(bounds.h, 1) * 1.35;
+    baseZoom = worldH / (0.78 * canvas.height);
+    userZoom = 1; panX = 0; panY = 0;
+  }
+
+  function ensureContext() {
+    if (context) return true;
+    try {
+      context = new spine.ManagedWebGLRenderingContext(canvas, { alpha: true, preserveDrawingBuffer: true });
+      renderer = new spine.SceneRenderer(canvas, context);
+    } catch (e) {
+      fail('WebGL 初始化失败:' + e.message);
+      return false;
+    }
+    return true;
+  }
+
+  // —— 初始化:尝试从服务器路径自动加载默认骨架 ——
+  function init() {
+    if (!ensureContext()) return;
+    var assetManager = new spine.AssetManager(context, '');
+    assetManager.loadText(ATLAS);
+    assetManager.loadBinary(SKEL);
+    assetManager.loadTexture(TEX);
+
+    var poll = setInterval(function () {
+      if (!assetManager.isLoadingComplete()) return;
+      clearInterval(poll);
+      if (assetManager.hasErrors()) {
+        fail(JSON.stringify(assetManager.getErrors()));
+        return;
+      }
+      try {
+        var atlasText = assetManager.require(ATLAS);
+        var texture = assetManager.require(TEX);
+        var atlas = makeAtlas(atlasText, texture);
+        var bin = new spine.SkeletonBinary(new spine.AtlasAttachmentLoader(atlas));
+        assemble(bin.readSkeletonData(assetManager.require(SKEL)), atlas);
+      } catch (e) {
+        fail('骨架数据解析出错:' + e.message);
+      }
+    }, 60);
+  }
+
+  // 图集页名可能与实际 PNG 文件名不一致,这里统一把唯一纹理绑到所有页
+  function makeAtlas(atlasText, texture) {
+    var atlas = new spine.TextureAtlas(atlasText);
+    for (var i = 0; i < atlas.pages.length; i++) atlas.pages[i].setTexture(texture);
+    return atlas;
+  }
+
+  // —— 装配:解析完 skeletonData + 纹理后启动渲染 ——
+  function assemble(data, atlas) {
+    if (!ensureContext()) return;
+    if (currentAtlas && currentAtlas !== atlas) { try { currentAtlas.dispose(); } catch (e) {} }
+    currentAtlas = atlas;
+
+    skeletonData = data;
+    skeleton = new spine.Skeleton(skeletonData);
+    state = new spine.AnimationState(new spine.AnimationStateData(skeletonData));
+    idleName = pickIdle();
+    if (idleName) state.setAnimation(0, idleName, true);
+    // 单次动作播完(队列自动回 idle)后,恢复待机按钮高亮
+    state.addListener({
+      complete: function (entry) {
+        if (animMode(entry.animation.name) === 'once') markActive(idleName);
+      }
+    });
+
+    bounds = { x: skeletonData.x, y: skeletonData.y, w: skeletonData.width, h: skeletonData.height };
+
+    buildButtons();
+    if (!bound) {
+      setupInput();
+      window.addEventListener('resize', resizeCanvas);
+      bound = true;
+    }
+    resizeCanvas();
+    fitToScreen();
+
+    paused = false;
+    document.getElementById('pauseBtn').textContent = '暂停';
+    var bones = skeletonData.bones ? skeletonData.bones.length : 0;
+    var anims = skeletonData.animations ? skeletonData.animations.length : 0;
+    metaSubEl.textContent = bones + ' bones · ' + anims + ' animations';
+    document.title = 'Spine Viewer — ' + (skeletonData.name || 'skeleton');
+
+    startLoop();
+    loaderEl.classList.add('hide');
+    controlsEl.classList.remove('hidden');
+  }
+
+  // 待机动作:优先 *loop / idle,否则退回第一个动画
+  function pickIdle() {
+    var names = (skeletonData.animations || []).map(function (a) { return a.name; });
+    if (!names.length) return null;
+    var loop = names.filter(function (n) { return /loop/i.test(n); });
+    if (loop.length && loop.indexOf('idle_loop') >= 0) return 'idle_loop';
+    if (loop.length) return loop[0];
+    var soft = names.filter(function (n) { return /idle|stand|relax|wait/i.test(n); });
+    return soft[0] || names[0];
+  }
+
+  // —— 渲染循环:rAF 为主,浏览器暂停 rAF 时(页面被遮挡)由定时心跳兜底 ——
+  // loopGen 是模块级世代令牌:重新装配一次骨架,旧循环的挂起回调自动作废
+  function startLoop() {
+    var lastTime = performance.now();
+
+    function schedule() {
+      var my = ++loopGen;
+      requestAnimationFrame(function () { if (loopGen !== my) return; tick(); });
+      setTimeout(function () { if (loopGen !== my) return; tick(); }, 120);
+    }
+
+    function tick() {
+      if (document.hidden) { lastTime = performance.now(); schedule(); return; }
+      var now = performance.now();
+      var delta = Math.min((now - lastTime) / 1000, 0.1);
+      lastTime = now;
+
+      state.timeScale = paused ? 0 : speed;
+      state.update(delta);
+      state.apply(skeleton);
+      skeleton.update(delta);
+      skeleton.updateWorldTransform(spine.Physics.update);
+
+      frames++; fpsTime += delta;
+      if (fpsTime >= 0.5) {
+        fpsEl.textContent = Math.round(frames / fpsTime) + ' FPS';
+        frames = 0; fpsTime = 0;
+      }
+
+      resizeCanvas();
+      renderer.resize(spine.ResizeMode.Expand);
+      var cam = renderer.camera;
+      cam.zoom = baseZoom * userZoom;
+      cam.position.x = bounds.x + bounds.w / 2 + panX;
+      cam.position.y = bounds.y + bounds.h / 2 + panY;
+      context.gl.clearColor(0, 0, 0, 0);
+      context.gl.clear(context.gl.COLOR_BUFFER_BIT);
+      renderer.begin();
+      renderer.drawSkeleton(skeleton, true);
+      renderer.end();
+      schedule();
+    }
+
+    schedule();
+  }
+
+  // —— UI:动画按钮 ——
+  function buildButtons() {
+    var loopWrap = document.getElementById('loopBtns');
+    var onceWrap = document.getElementById('onceBtns');
+    loopWrap.innerHTML = '';
+    onceWrap.innerHTML = '';
+    skeletonData.animations.forEach(function (a) {
+      var mode = animMode(a.name);
+      var btn = document.createElement('button');
+      btn.className = 'anim';
+      btn.textContent = a.name;
+      btn.dataset.anim = a.name;
+      btn.addEventListener('click', function () { play(a.name); });
+      (mode === 'loop' ? loopWrap : onceWrap).appendChild(btn);
+    });
+    markActive(idleName);
+  }
+
+  function markActive(name) {
+    document.querySelectorAll('button.anim').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.anim === name);
+    });
+  }
+
+  function play(name) {
+    if (!state) return;
+    var mode = animMode(name);
+    state.setAnimation(0, name, mode === 'loop');
+    if (mode === 'once' && idleName) state.addAnimation(0, idleName, true, 0); // 播完自动回待机
+    markActive(name);
+  }
+
+  // —— 交互:拖拽平移 / 滚轮缩放 ——
+  function setupInput() {
+    var dragging = false, lastX = 0, lastY = 0;
+    canvas.addEventListener('pointerdown', function (e) {
+      dragging = true; lastX = e.clientX; lastY = e.clientY;
+      canvas.classList.add('dragging');
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      var zoom = baseZoom * userZoom;
+      // 内容跟手:抓住画面往哪拖,画面就往哪走
+      panX -= (e.clientX - lastX) * zoom;
+      panY += (e.clientY - lastY) * zoom;
+      lastX = e.clientX; lastY = e.clientY;
+    });
+    function endDrag() { dragging = false; canvas.classList.remove('dragging'); }
+    canvas.addEventListener('pointerup', endDrag);
+    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      userZoom *= e.deltaY > 0 ? 1.12 : 1 / 1.12;
+      userZoom = Math.min(Math.max(userZoom, 0.15), 12);
+    }, { passive: false });
+  }
+
+  // ===== 本地文件:同时选 骨架 + 图集 + 纹理 =====
+  function readText(file) {
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onload = function () { res(fr.result); };
+      fr.onerror = function () { rej(new Error('读取失败:' + file.name)); };
+      fr.readAsText(file);
+    });
+  }
+
+  function readBuffer(file) {
+    return new Promise(function (res, rej) {
+      var fr = new FileReader();
+      fr.onload = function () { res(new Uint8Array(fr.result)); };
+      fr.onerror = function () { rej(new Error('读取失败:' + file.name)); };
+      fr.readAsArrayBuffer(file);
+    });
+  }
+
+  function loadImageFile(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); res(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('图片解码失败:' + file.name)); };
+      img.src = url;
+    });
+  }
+
+  // 骨架数据可能是二进制 .skel,也可能是 JSON(按内容嗅探)
+  function parseSkeletonData(bytes, atlas) {
+    var loader = new spine.AtlasAttachmentLoader(atlas);
+    var head = new TextDecoder().decode(bytes.subarray(0, 64)).replace(/^[\s\uFEFF]+/, '');
+    if (head.charAt(0) === '{') {
+      return new spine.SkeletonJson(loader).readSkeletonData(new TextDecoder().decode(bytes));
+    }
+    return new spine.SkeletonBinary(loader).readSkeletonData(bytes);
+  }
+
+  function pickFiles(list) {
+    var skel = null, atlas = null, tex = null;
+    list.forEach(function (f) {
+      var n = f.name.toLowerCase();
+      if (!tex && /\.(png|jpe?g|webp|gif)$/.test(n)) tex = f;
+      else if (!atlas && /\.atlas(\.txt)?$/.test(n)) atlas = f;
+      else if (!skel && /\.(skel|json|txt)$/.test(n)) skel = f;
+    });
+    // .atlas.txt 已按图集名字判断过;剩下 .txt 当骨架(JSON)兜底
+    return { skel: skel, atlas: atlas, tex: tex };
+  }
+
+  function onFilesChosen(files) {
+    if (!files || !files.length) return;
+    var picked = pickFiles(Array.prototype.slice.call(files));
+    var missing = [];
+    if (!picked.skel) missing.push('骨架(.skel / .json)');
+    if (!picked.atlas) missing.push('图集(.atlas)');
+    if (!picked.tex) missing.push('纹理(.png)');
+    if (missing.length) {
+      fail('缺少文件:' + missing.join('、'));
+      return;
+    }
+    if (!ensureContext()) return;
+
+    showLoading('正在读取本地文件…');
+    Promise.all([readBuffer(picked.skel), readText(picked.atlas), loadImageFile(picked.tex)])
+      .then(function (r) {
+        var bytes = r[0], atlasText = r[1], img = r[2];
+        var texture = new spine.GLTexture(context, img);
+        var atlas = makeAtlas(atlasText, texture);
+        var data = parseSkeletonData(bytes, atlas);
+        assemble(data, atlas);
+        console.log('[spine] 已从本地文件加载:', picked.skel.name, picked.atlas.name, picked.tex.name);
+      })
+      .catch(function (e) {
+        fail(e && e.message ? e.message : String(e));
+      });
+  }
+
+  picker.addEventListener('change', function () {
+    var files = this.files;
+    try { onFilesChosen(files); } finally { this.value = ''; } // 清空以便重复选同一批文件
+  });
+  document.getElementById('pickBtnTop').addEventListener('click', function () { picker.click(); });
+  document.getElementById('pickBtnBottom').addEventListener('click', function () { picker.click(); });
+
+  document.getElementById('pauseBtn').addEventListener('click', function () {
+    paused = !paused;
+    this.textContent = paused ? '播放' : '暂停';
+  });
+  document.getElementById('speed').addEventListener('input', function () {
+    speed = parseFloat(this.value);
+    document.getElementById('speedVal').textContent = speed + '×';
+  });
+  document.getElementById('resetBtn').addEventListener('click', fitToScreen);
+
+  init();
+})();
+</script>
+</body>
+</html>
